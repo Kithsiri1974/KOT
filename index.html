@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>KOT Grid</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #f4f4f4;
+            margin: 0;
+            padding: 20px;
+        }
+
+        .container {
+            background-color: #ffffff;
+            border: 1px solid #cccccc;
+            padding: 20px;
+            box-shadow: 0 1px 4px rgba(0,0,0,0.1);
+        }
+
+        .header-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 15px;
+        }
+
+        .header-title {
+            font-size: 18px;
+            font-weight: bold;
+            color: #000;
+            text-transform: uppercase;
+        }
+
+        .refresh-note {
+            font-size: 12px;
+            color: #666;
+        }
+
+        .controls-bar {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 15px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        .search-input {
+            padding: 6px 8px;
+            width: 280px;
+            border: 1px solid #7f9db9;
+            font-size: 13px;
+        }
+
+        .dropdown-select {
+            padding: 6px 8px;
+            border: 1px solid #7f9db9;
+            background-color: #fff;
+            font-size: 13px;
+        }
+
+        .btn {
+            padding: 6px 12px;
+            border: 1px solid #adadad;
+            background-color: #e1e1e1;
+            color: #000;
+            font-size: 13px;
+            cursor: pointer;
+        }
+
+        .btn:hover {
+            background-color: #d4d4d4;
+        }
+
+        table.kot-grid {
+            width: 100%;
+            border-collapse: collapse;
+            background-color: #ffffff;
+        }
+
+        table.kot-grid th, table.kot-grid td {
+            border: 1px solid #b0b0b0;
+            padding: 8px 10px;
+            font-size: 13px;
+            text-align: left;
+        }
+
+        table.kot-grid th {
+            background-color: #d1d8e0;
+            color: #000;
+            font-weight: bold;
+        }
+
+        table.kot-grid tr:nth-child(even) {
+            background-color: #f4f8fb;
+        }
+
+        .status-hnd {
+            color: #008000;
+            font-weight: bold;
+        }
+
+        .status-kitchen {
+            color: #0066cc;
+            font-weight: bold;
+        }
+
+        .status-pending {
+            color: #cc0000;
+            font-weight: bold;
+        }
+
+        .edit-btn {
+            padding: 2px 6px;
+            font-size: 12px;
+            color: #0056b3;
+            background-color: #f8f9fa;
+            border: 1px solid #7f9db9;
+            cursor: pointer;
+        }
+
+        .edit-btn:hover {
+            background-color: #e2e6ea;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="header-row">
+        <div class="header-title">KOT</div>
+        <div class="refresh-note" id="refreshStatus">Auto-refreshing every 10s (pauses while editing)</div>
+    </div>
+
+    <!-- Filter & Control Section -->
+    <div class="controls-bar">
+        <input type="text" id="searchInput" class="search-input" placeholder="Search by Kot No, Item Code, Description, Size...">
+        <select id="tableFilter" class="dropdown-select">
+            <option value="">All Tables</option>
+        </select>
+        <select id="kotNoFilter" class="dropdown-select">
+            <option value="">All Kot Nos</option>
+        </select>
+        <button type="button" id="filterBtn" class="btn">Filter</button>
+        <button type="button" id="refreshBtn" class="btn">Refresh Now</button>
+        <button type="button" id="clearBtn" class="btn">Clear Filters</button>
+    </div>
+
+    <!-- Main Data Grid with it_desc (Item Description) included -->
+    <table class="kot-grid" id="kotTable">
+        <thead>
+            <tr>
+                <th style="width: 40px;">#</th>
+                <th>Kot No</th>
+                <th>KOT Date &amp; Time</th>
+                <th>Table No</th>
+                <th>Item Code</th>
+                <th>Item Description</th>
+                <th>Item Size</th>
+                <th>Qty</th>
+                <th>Status</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody id="kotTableBody">
+            <tr data-kot-no="K315762239" data-table-no="1" data-it-code="0203" data-it-desc="Fruit Salad" data-item-size="XS">
+                <td>1</td>
+                <td>K315762239</td>
+                <td>Tue Dec 15 2026 00:00:00</td>
+                <td>1</td>
+                <td>0203</td>
+                <td>Fruit Salad</td>
+                <td>XS</td>
+                <td>1.00</td>
+                <td><span class="status-hnd">HNDto STU</span></td>
+                <td><button type="button" class="edit-btn">[Edit]</button></td>
+            </tr>
+            <tr data-kot-no="K979374132" data-table-no="5" data-it-code="0202" data-it-desc="Ice Cream" data-item-size="M">
+                <td>2</td>
+                <td>K979374132</td>
+                <td>Fri Dec 11 2026 00:00:00</td>
+                <td>5</td>
+                <td>0202</td>
+                <td>Ice Cream</td>
+                <td>M</td>
+                <td>1.00</td>
+                <td><span class="status-hnd">HNDto STU</span></td>
+                <td><button type="button" class="edit-btn">[Edit]</button></td>
+            </tr>
+        </tbody>
+    </table>
+</div>
+
+<script>
+    const API_URL = '/api/kot'; // Change if your KOT route uses a different path
+
+    const searchInput = document.getElementById('searchInput');
+    const tableFilter = document.getElementById('tableFilter');
+    const kotNoFilter = document.getElementById('kotNoFilter');
+    const filterBtn = document.getElementById('filterBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const refreshBtn = document.getElementById('refreshBtn');
+    const refreshStatus = document.getElementById('refreshStatus');
+    const tbody = document.getElementById('kotTableBody');
+
+    let isEditing = false;
+
+    function escapeHtml(value) {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function getStatusClass(status) {
+        const normalized = String(status || '').toLowerCase();
+        if (normalized.includes('hnd')) return 'status-hnd';
+        if (normalized.includes('kitchen')) return 'status-kitchen';
+        if (normalized.includes('pend')) return 'status-pending';
+        return 'status-hnd';
+    }
+
+    function renderRows(rowsData) {
+        if (!Array.isArray(rowsData) || rowsData.length === 0) return;
+
+        tbody.innerHTML = rowsData.map((row, index) => {
+            const kotNo = row.kot_no ?? '';
+            const kotDate = row.kot_date ?? row.kot_date1 ?? '';
+            const tableNo = row.table_no ?? '';
+            const itCode = row.it_code ?? '';
+            const itDesc = row.it_desc ?? '';
+            const itemSize = row.item_size ?? '';
+            const qty = row.qty !== undefined && row.qty !== null ? Number(row.qty).toFixed(2) : '0.00';
+            const statusText = row.status ?? 'HNDto STU';
+
+            return `
+                <tr
+                    data-kot-no="${escapeHtml(kotNo)}"
+                    data-table-no="${escapeHtml(tableNo)}"
+                    data-it-code="${escapeHtml(itCode)}"
+                    data-it-desc="${escapeHtml(itDesc)}"
+                    data-item-size="${escapeHtml(itemSize)}"
+                >
+                    <td>${index + 1}</td>
+                    <td>${escapeHtml(kotNo)}</td>
+                    <td>${escapeHtml(kotDate)}</td>
+                    <td>${escapeHtml(tableNo)}</td>
+                    <td>${escapeHtml(itCode)}</td>
+                    <td>${escapeHtml(itDesc)}</td>
+                    <td>${escapeHtml(itemSize)}</td>
+                    <td>${escapeHtml(qty)}</td>
+                    <td><span class="${getStatusClass(statusText)}">${escapeHtml(statusText)}</span></td>
+                    <td><button type="button" class="edit-btn">[Edit]</button></td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    function populateFilterDropdowns() {
+        const rows = Array.from(tbody.querySelectorAll('tr'));
+        const tables = [...new Set(rows.map(r => r.dataset.tableNo).filter(Boolean))];
+        const kotNos = [...new Set(rows.map(r => r.dataset.kotNo).filter(Boolean))];
+
+        const currentTable = tableFilter.value;
+        const currentKotNo = kotNoFilter.value;
+
+        tableFilter.innerHTML = '<option value="">All Tables</option>' +
+            tables.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('');
+        kotNoFilter.innerHTML = '<option value="">All Kot Nos</option>' +
+            kotNos.map(k => `<option value="${escapeHtml(k)}">${escapeHtml(k)}</option>`).join('');
+
+        tableFilter.value = currentTable;
+        kotNoFilter.value = currentKotNo;
+    }
+
+    function applyFilters() {
+        const term = searchInput.value.trim().toLowerCase();
+        const selectedTable = tableFilter.value;
+        const selectedKotNo = kotNoFilter.value;
+
+        const rows = Array.from(tbody.querySelectorAll('tr'));
+        rows.forEach(row => {
+            const matchesTable = !selectedTable || row.dataset.tableNo === selectedTable;
+            const matchesKotNo = !selectedKotNo || row.dataset.kotNo === selectedKotNo;
+            const matchesSearch = !term || row.textContent.toLowerCase().includes(term);
+
+            row.style.display = (matchesTable && matchesKotNo && matchesSearch) ? '' : 'none';
+        });
+    }
+
+    function clearFilters() {
+        searchInput.value = '';
+        tableFilter.value = '';
+        kotNoFilter.value = '';
+        applyFilters();
+    }
+
+    async function refreshGrid() {
+        if (isEditing) {
+            refreshStatus.textContent = 'Auto-refresh paused while editing';
+            return;
+        }
+
+        try {
+            const response = await fetch(API_URL, { cache: 'no-store' });
+            if (response.ok) {
+                const data = await response.json();
+                const rows = Array.isArray(data) ? data : (data.rows || data.data || []);
+                if (rows.length > 0) {
+                    renderRows(rows);
+                }
+            }
+        } catch (err) {
+            // Keep existing rows if backend endpoint is not connected yet
+        }
+
+        populateFilterDropdowns();
+        applyFilters();
+        refreshStatus.textContent = 'Auto-refreshing every 10s (pauses while editing)';
+    }
+
+    filterBtn.addEventListener('click', applyFilters);
+    searchInput.addEventListener('input', applyFilters);
+    tableFilter.addEventListener('change', applyFilters);
+    kotNoFilter.addEventListener('change', applyFilters);
+    clearBtn.addEventListener('click', clearFilters);
+    refreshBtn.addEventListener('click', refreshGrid);
+
+    tbody.addEventListener('click', (e) => {
+        if (e.target.classList.contains('edit-btn')) {
+            isEditing = !isEditing;
+            refreshStatus.textContent = isEditing
+                ? 'Auto-refresh paused while editing'
+                : 'Auto-refreshing every 10s (pauses while editing)';
+        }
+    });
+
+    refreshGrid();
+    setInterval(refreshGrid, 10000);
+</script>
+
+</body>
+</html>
