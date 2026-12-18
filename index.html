@@ -47,7 +47,7 @@
 
         .search-input {
             padding: 6px 8px;
-            width: 280px;
+            width: 320px;
             border: 1px solid #7f9db9;
             font-size: 13px;
         }
@@ -110,17 +110,25 @@
             font-weight: bold;
         }
 
-        .edit-btn {
+        .edit-btn, .save-btn, .cancel-edit-btn {
             padding: 2px 6px;
             font-size: 12px;
             color: #0056b3;
             background-color: #f8f9fa;
             border: 1px solid #7f9db9;
             cursor: pointer;
+            margin-right: 4px;
         }
 
-        .edit-btn:hover {
+        .edit-btn:hover, .save-btn:hover, .cancel-edit-btn:hover {
             background-color: #e2e6ea;
+        }
+
+        .inline-user-input {
+            width: 110px;
+            padding: 3px 5px;
+            font-size: 12px;
+            border: 1px solid #7f9db9;
         }
     </style>
 </head>
@@ -134,19 +142,22 @@
 
     <!-- Filter & Control Section -->
     <div class="controls-bar">
-        <input type="text" id="searchInput" class="search-input" placeholder="Search by Kot No, Item Code, Description, Size...">
+        <input type="text" id="searchInput" class="search-input" placeholder="Search by Kot No, User, Item Code, Description, Size...">
         <select id="tableFilter" class="dropdown-select">
             <option value="">All Tables</option>
         </select>
         <select id="kotNoFilter" class="dropdown-select">
             <option value="">All Kot Nos</option>
         </select>
+        <select id="userFilter" class="dropdown-select">
+            <option value="">All Users</option>
+        </select>
         <button type="button" id="filterBtn" class="btn">Filter</button>
         <button type="button" id="refreshBtn" class="btn">Refresh Now</button>
         <button type="button" id="clearBtn" class="btn">Clear Filters</button>
     </div>
 
-    <!-- Main Data Grid with it_desc (Item Description) included -->
+    <!-- Main Data Grid with User field included -->
     <table class="kot-grid" id="kotTable">
         <thead>
             <tr>
@@ -154,6 +165,7 @@
                 <th>Kot No</th>
                 <th>KOT Date &amp; Time</th>
                 <th>Table No</th>
+                <th>User</th>
                 <th>Item Code</th>
                 <th>Item Description</th>
                 <th>Item Size</th>
@@ -163,11 +175,12 @@
             </tr>
         </thead>
         <tbody id="kotTableBody">
-            <tr data-kot-no="K315762239" data-table-no="1" data-it-code="0203" data-it-desc="Fruit Salad" data-item-size="XS">
+            <tr data-kot-no="K315762239" data-req-no="" data-table-no="1" data-user-name="Nimal" data-it-code="0203" data-it-desc="Fruit Salad" data-item-size="XS">
                 <td>1</td>
                 <td>K315762239</td>
                 <td>Tue Dec 15 2026 00:00:00</td>
                 <td>1</td>
+                <td class="user-cell">Nimal</td>
                 <td>0203</td>
                 <td>Fruit Salad</td>
                 <td>XS</td>
@@ -175,11 +188,12 @@
                 <td><span class="status-hnd">HNDto STU</span></td>
                 <td><button type="button" class="edit-btn">[Edit]</button></td>
             </tr>
-            <tr data-kot-no="K979374132" data-table-no="5" data-it-code="0202" data-it-desc="Ice Cream" data-item-size="M">
+            <tr data-kot-no="K979374132" data-req-no="" data-table-no="5" data-user-name="Kasun" data-it-code="0202" data-it-desc="Ice Cream" data-item-size="M">
                 <td>2</td>
                 <td>K979374132</td>
                 <td>Fri Dec 11 2026 00:00:00</td>
                 <td>5</td>
+                <td class="user-cell">Kasun</td>
                 <td>0202</td>
                 <td>Ice Cream</td>
                 <td>M</td>
@@ -192,11 +206,15 @@
 </div>
 
 <script>
-    const API_URL = '/api/kot'; // Change if your KOT route uses a different path
+    const API_URL = '/api/kot';
+    const KOT_USER_API_URL = '/api/kot/user';
+    const ORDER_REQ_API_URL = '/api/ord-req';
+    const OK_API_URL = '/api/ord-req/ok';
 
     const searchInput = document.getElementById('searchInput');
     const tableFilter = document.getElementById('tableFilter');
     const kotNoFilter = document.getElementById('kotNoFilter');
+    const userFilter = document.getElementById('userFilter');
     const filterBtn = document.getElementById('filterBtn');
     const clearBtn = document.getElementById('clearBtn');
     const refreshBtn = document.getElementById('refreshBtn');
@@ -221,13 +239,66 @@
         return 'status-hnd';
     }
 
-    function renderRows(rowsData) {
+    function getKotUser(row, lookup = { byReqNo: {}, byTableItem: {}, byTable: {} }) {
+        const direct =
+            row.user_name ??
+            row.steward_name ??
+            row.user ??
+            row.rep_name ??
+            row.ordered_rep ??
+            '';
+        if (String(direct).trim()) return String(direct).trim();
+
+        const reqNo = String(row.req_no ?? row.request_no ?? '').trim();
+        const tableNo = String(row.table_no ?? '').trim();
+        const itCode = String(row.it_code ?? '').trim();
+
+        return (
+            (reqNo && lookup.byReqNo[reqNo]) ||
+            (tableNo && itCode && lookup.byTableItem[`${tableNo}|${itCode}`]) ||
+            (tableNo && lookup.byTable[tableNo]) ||
+            ''
+        );
+    }
+
+    async function fetchUserLookup() {
+        const lookup = { byReqNo: {}, byTableItem: {}, byTable: {} };
+        try {
+            const res = await fetch(ORDER_REQ_API_URL, { cache: 'no-store' });
+            if (!res.ok) return lookup;
+
+            const data = await res.json();
+            const orders = Array.isArray(data) ? data : (data.rows || data.data || []);
+
+            for (const o of orders) {
+                const user = String(o.user ?? o.user_name ?? o.rep_name ?? '').trim();
+                if (!user) continue;
+
+                const reqNo = String(o.req_no ?? '').trim();
+                const tableNo = String(o.table_no ?? '').trim();
+                const itCode = String(o.it_code ?? '').trim();
+
+                if (reqNo && !lookup.byReqNo[reqNo]) lookup.byReqNo[reqNo] = user;
+                if (tableNo && itCode && !lookup.byTableItem[`${tableNo}|${itCode}`]) {
+                    lookup.byTableItem[`${tableNo}|${itCode}`] = user;
+                }
+                if (tableNo && !lookup.byTable[tableNo]) lookup.byTable[tableNo] = user;
+            }
+        } catch (_) {
+            // Optional fallback endpoint
+        }
+        return lookup;
+    }
+
+    function renderRows(rowsData, lookup) {
         if (!Array.isArray(rowsData) || rowsData.length === 0) return;
 
         tbody.innerHTML = rowsData.map((row, index) => {
             const kotNo = row.kot_no ?? '';
+            const reqNo = row.req_no ?? '';
             const kotDate = row.kot_date ?? row.kot_date1 ?? '';
             const tableNo = row.table_no ?? '';
+            const userName = getKotUser(row, lookup);
             const itCode = row.it_code ?? '';
             const itDesc = row.it_desc ?? '';
             const itemSize = row.item_size ?? '';
@@ -237,7 +308,9 @@
             return `
                 <tr
                     data-kot-no="${escapeHtml(kotNo)}"
+                    data-req-no="${escapeHtml(reqNo)}"
                     data-table-no="${escapeHtml(tableNo)}"
+                    data-user-name="${escapeHtml(userName)}"
                     data-it-code="${escapeHtml(itCode)}"
                     data-it-desc="${escapeHtml(itDesc)}"
                     data-item-size="${escapeHtml(itemSize)}"
@@ -246,12 +319,13 @@
                     <td>${escapeHtml(kotNo)}</td>
                     <td>${escapeHtml(kotDate)}</td>
                     <td>${escapeHtml(tableNo)}</td>
+                    <td class="user-cell">${escapeHtml(userName)}</td>
                     <td>${escapeHtml(itCode)}</td>
                     <td>${escapeHtml(itDesc)}</td>
                     <td>${escapeHtml(itemSize)}</td>
                     <td>${escapeHtml(qty)}</td>
                     <td><span class="${getStatusClass(statusText)}">${escapeHtml(statusText)}</span></td>
-                    <td><button type="button" class="edit-btn">[Edit]</button></td>
+                    <td class="actions-cell"><button type="button" class="edit-btn">[Edit]</button></td>
                 </tr>
             `;
         }).join('');
@@ -261,31 +335,38 @@
         const rows = Array.from(tbody.querySelectorAll('tr'));
         const tables = [...new Set(rows.map(r => r.dataset.tableNo).filter(Boolean))];
         const kotNos = [...new Set(rows.map(r => r.dataset.kotNo).filter(Boolean))];
+        const users = [...new Set(rows.map(r => r.dataset.userName).filter(Boolean))];
 
         const currentTable = tableFilter.value;
         const currentKotNo = kotNoFilter.value;
+        const currentUser = userFilter.value;
 
         tableFilter.innerHTML = '<option value="">All Tables</option>' +
             tables.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('');
         kotNoFilter.innerHTML = '<option value="">All Kot Nos</option>' +
             kotNos.map(k => `<option value="${escapeHtml(k)}">${escapeHtml(k)}</option>`).join('');
+        userFilter.innerHTML = '<option value="">All Users</option>' +
+            users.map(u => `<option value="${escapeHtml(u)}">${escapeHtml(u)}</option>`).join('');
 
         tableFilter.value = currentTable;
         kotNoFilter.value = currentKotNo;
+        userFilter.value = currentUser;
     }
 
     function applyFilters() {
         const term = searchInput.value.trim().toLowerCase();
         const selectedTable = tableFilter.value;
         const selectedKotNo = kotNoFilter.value;
+        const selectedUser = userFilter.value;
 
         const rows = Array.from(tbody.querySelectorAll('tr'));
         rows.forEach(row => {
             const matchesTable = !selectedTable || row.dataset.tableNo === selectedTable;
             const matchesKotNo = !selectedKotNo || row.dataset.kotNo === selectedKotNo;
+            const matchesUser = !selectedUser || row.dataset.userName === selectedUser;
             const matchesSearch = !term || row.textContent.toLowerCase().includes(term);
 
-            row.style.display = (matchesTable && matchesKotNo && matchesSearch) ? '' : 'none';
+            row.style.display = (matchesTable && matchesKotNo && matchesUser && matchesSearch) ? '' : 'none';
         });
     }
 
@@ -293,6 +374,7 @@
         searchInput.value = '';
         tableFilter.value = '';
         kotNoFilter.value = '';
+        userFilter.value = '';
         applyFilters();
     }
 
@@ -302,13 +384,15 @@
             return;
         }
 
+        const lookup = await fetchUserLookup();
+
         try {
             const response = await fetch(API_URL, { cache: 'no-store' });
             if (response.ok) {
                 const data = await response.json();
                 const rows = Array.isArray(data) ? data : (data.rows || data.data || []);
                 if (rows.length > 0) {
-                    renderRows(rows);
+                    renderRows(rows, lookup);
                 }
             }
         } catch (err) {
@@ -320,19 +404,78 @@
         refreshStatus.textContent = 'Auto-refreshing every 10s (pauses while editing)';
     }
 
+    window.approvePendingOrderRequest = async function approvePendingOrderRequest(payload) {
+        const res = await fetch(OK_API_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        if (!res.ok) {
+            throw new Error(`OK request failed (${res.status})`);
+        }
+        await refreshGrid();
+        return res.json();
+    };
+
     filterBtn.addEventListener('click', applyFilters);
     searchInput.addEventListener('input', applyFilters);
     tableFilter.addEventListener('change', applyFilters);
     kotNoFilter.addEventListener('change', applyFilters);
+    userFilter.addEventListener('change', applyFilters);
     clearBtn.addEventListener('click', clearFilters);
     refreshBtn.addEventListener('click', refreshGrid);
 
-    tbody.addEventListener('click', (e) => {
+    tbody.addEventListener('click', async (e) => {
+        const row = e.target.closest('tr');
+        if (!row) return;
+
         if (e.target.classList.contains('edit-btn')) {
-            isEditing = !isEditing;
-            refreshStatus.textContent = isEditing
-                ? 'Auto-refresh paused while editing'
-                : 'Auto-refreshing every 10s (pauses while editing)';
+            isEditing = true;
+            refreshStatus.textContent = 'Auto-refresh paused while editing';
+
+            const currentUser = row.dataset.userName || '';
+            const userCell = row.querySelector('.user-cell');
+            const actionsCell = row.querySelector('.actions-cell');
+
+            userCell.innerHTML = `<input type="text" class="inline-user-input" value="${escapeHtml(currentUser)}" placeholder="User">`;
+            actionsCell.innerHTML = `
+                <button type="button" class="save-btn">[Save]</button>
+                <button type="button" class="cancel-edit-btn">[Cancel]</button>
+            `;
+        } else if (e.target.classList.contains('save-btn')) {
+            const input = row.querySelector('.inline-user-input');
+            const nextUser = (input ? input.value : '').trim();
+
+            try {
+                await fetch(KOT_USER_API_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        kot_no: row.dataset.kotNo,
+                        table_no: row.dataset.tableNo,
+                        it_code: row.dataset.itCode,
+                        item_size: row.dataset.itemSize,
+                        user_name: nextUser,
+                        steward_name: nextUser
+                    })
+                });
+            } catch (_) {
+                // Keep UI updated even if save endpoint isn't wired yet
+            }
+
+            row.dataset.userName = nextUser;
+            row.querySelector('.user-cell').textContent = nextUser;
+            row.querySelector('.actions-cell').innerHTML = `<button type="button" class="edit-btn">[Edit]</button>`;
+            isEditing = false;
+            populateFilterDropdowns();
+            applyFilters();
+            refreshStatus.textContent = 'Auto-refreshing every 10s (pauses while editing)';
+        } else if (e.target.classList.contains('cancel-edit-btn')) {
+            const prevUser = row.dataset.userName || '';
+            row.querySelector('.user-cell').textContent = prevUser;
+            row.querySelector('.actions-cell').innerHTML = `<button type="button" class="edit-btn">[Edit]</button>`;
+            isEditing = false;
+            refreshStatus.textContent = 'Auto-refreshing every 10s (pauses while editing)';
         }
     });
 
