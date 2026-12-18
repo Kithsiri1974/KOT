@@ -3,10 +3,16 @@ const { URL } = require('url');
 const { Pool } = require('pg');
 
 const PORT = 3000;
+const HOST = '0.0.0.0';
 
 // Configure your Neon PostgreSQL connection pool
+const rawConn = process.env.DATABASE_URL || 'postgresql://neondb_owner:npg_hu8jNG0wndlq@ep-wandering-block-ax0pmalp-pooler.c-4.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require';
+const connString = rawConn.includes('sslmode=require') && !rawConn.includes('uselibpqcompat=')
+    ? rawConn.replace('sslmode=require', 'sslmode=verify-full')
+    : rawConn;
+
 const pool = new Pool({
-    connectionString: process.env.DATABASE_URL || 'postgresql://neondb_owner:npg_hu8jNG0wndlq@ep-wandering-block-ax0pmalp-pooler.c-4.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require',
+    connectionString: connString,
 });
 
 // In-memory bell queue per normalized steward_name
@@ -69,11 +75,15 @@ function getStewardPageHtml(stewardParam) {
         body { font-family: Arial, sans-serif; background: #f0f3f7; margin: 0; padding: 16px; }
         .card { max-width: 520px; margin: 0 auto; background: #fff; border: 1px solid #b0b0b0; padding: 18px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
         h2 { margin: 0 0 12px 0; font-size: 20px; }
+        h3 { margin: 16px 0 8px 0; font-size: 15px; color: #333; }
         .row { display: flex; gap: 8px; margin-bottom: 12px; }
         input { flex: 1; padding: 10px; font-size: 16px; border: 1px solid #7f9db9; }
         button { padding: 10px 14px; font-size: 15px; cursor: pointer; border: 1px solid #555; background: #e1e1e1; }
         button.primary { background: #198754; color: #fff; border-color: #146c43; font-weight: bold; }
+        button.ring-btn { background: #0d6efd; color: #fff; border-color: #0a58ca; font-weight: bold; }
         .status { padding: 10px; border-radius: 4px; background: #eef4fa; margin-bottom: 14px; font-size: 14px; }
+        .ring-box { border: 1px solid #cbd5e1; background: #f8fafc; padding: 12px; border-radius: 4px; margin-bottom: 14px; }
+        .ring-status { font-size: 13px; color: #0f5132; margin-top: 6px; min-height: 18px; }
         .alert-box { border: 2px solid #198754; background: #eafaf1; padding: 14px; margin-bottom: 10px; border-radius: 4px; }
         .alert-title { font-size: 18px; font-weight: bold; color: #0f5132; margin-bottom: 4px; }
         .alert-sub { font-size: 14px; color: #222; }
@@ -83,7 +93,7 @@ function getStewardPageHtml(stewardParam) {
 <div class="card">
     <h2>Steward Bell Receiver</h2>
     <div class="row">
-        <input type="text" id="stewardInput" placeholder="Enter steward name (e.g. Kasun)" value="${safeSteward}">
+        <input type="text" id="stewardInput" placeholder="Enter steward name (e.g. aruna)" value="${safeSteward}">
         <button type="button" id="saveStewardBtn">Set</button>
     </div>
     <div class="row">
@@ -91,6 +101,19 @@ function getStewardPageHtml(stewardParam) {
         <button type="button" id="testBellBtn">Test Bell</button>
     </div>
     <div id="statusBox" class="status">Enter steward name and tap "Enable Bell &amp; Alerts".</div>
+
+    <div class="ring-box">
+        <h3>Ring Another Steward's Phone</h3>
+        <div class="row">
+            <input type="text" id="targetStewardInput" placeholder="Target steward (e.g. nilantha)">
+            <button type="button" id="ringTargetBtn" class="ring-btn">Ring Phone</button>
+        </div>
+        <div class="row" style="margin-bottom:0;">
+            <input type="text" id="ringMessageInput" placeholder="Optional note (e.g. Table 4 ready)">
+        </div>
+        <div id="ringStatus" class="ring-status"></div>
+    </div>
+
     <div id="alertsList"></div>
 </div>
 
@@ -99,6 +122,10 @@ function getStewardPageHtml(stewardParam) {
     const saveStewardBtn = document.getElementById('saveStewardBtn');
     const enableAudioBtn = document.getElementById('enableAudioBtn');
     const testBellBtn = document.getElementById('testBellBtn');
+    const targetStewardInput = document.getElementById('targetStewardInput');
+    const ringMessageInput = document.getElementById('ringMessageInput');
+    const ringTargetBtn = document.getElementById('ringTargetBtn');
+    const ringStatus = document.getElementById('ringStatus');
     const statusBox = document.getElementById('statusBox');
     const alertsList = document.getElementById('alertsList');
 
@@ -220,6 +247,34 @@ function getStewardPageHtml(stewardParam) {
         });
     });
 
+    ringTargetBtn.addEventListener('click', async () => {
+        const target = targetStewardInput.value.trim();
+        const sender = stewardInput.value.trim() || 'Phone';
+        const customMsg = ringMessageInput.value.trim();
+        if (!target) {
+            ringStatus.textContent = 'Enter a target steward name first.';
+            return;
+        }
+        const msg = customMsg || ('Bell ring from ' + sender + ' for ' + target);
+        try {
+            const body = new URLSearchParams({ steward: target, message: msg });
+            const res = await fetch('/api/ring-steward', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: body.toString(),
+            });
+            const data = await res.json();
+            if (res.ok && data.ok) {
+                ringStatus.textContent = 'Sent bell alert to "' + target + '".';
+                ringMessageInput.value = '';
+            } else {
+                ringStatus.textContent = data.error || 'Failed to ring steward.';
+            }
+        } catch (err) {
+            ringStatus.textContent = 'Network error sending ring.';
+        }
+    });
+
     async function pollBell() {
         const name = stewardInput.value.trim();
         if (!name) return;
@@ -245,7 +300,7 @@ function getStewardPageHtml(stewardParam) {
 }
 
 const server = http.createServer(async (req, res) => {
-    const parsedUrl = new URL(req.url, `http://${req.headers.host}`);
+    const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost:' + PORT}`);
     const pathname = parsedUrl.pathname;
     const searchParams = parsedUrl.searchParams;
 
@@ -267,63 +322,113 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
+    if (pathname === '/api/ring-steward' && req.method === 'POST') {
+        try {
+            const postData = await readFormBody(req);
+            const target = (postData.get('steward') || '').trim();
+            const msg = (postData.get('message') || '').trim() || `Bell alert for ${target}`;
+            if (!target) {
+                res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(JSON.stringify({ ok: false, error: 'Missing steward name' }));
+                return;
+            }
+            queueStewardBell(target, {
+                kot_no: 'MANUAL',
+                table_no: 'PHONE',
+                it_desc: 'Bell Alert',
+                item_size: '',
+                qty: 1,
+                message: msg,
+            });
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, steward: target }));
+        } catch (err) {
+            console.error('Error ringing steward:', err);
+            res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'Server error' }));
+        }
+        return;
+    }
+
     if (pathname === '/update-status' && req.method === 'POST') {
+        let queuedSteward = '';
+        let queuedMessage = '';
+
         try {
             const postData = await readFormBody(req);
             const kotNo = (postData.get('req_no') || '').trim();
             const itemCode = (postData.get('item_code') || '').trim();
             const itemSize = (postData.get('item_size') || '').trim();
 
-            // 1. Update the 'kot' table matching kot_no + it_code + item_size
-            await pool.query(
-                `UPDATE kot
-                 SET status = 'HNDto STU'
-                 WHERE kot_no = $1
-                   AND it_code = $2
-                   AND COALESCE(item_size, '') = $3`,
-                [kotNo, itemCode, itemSize]
-            );
-
-            // 2. Fetch kot + ord_req details including steward_name
+            // 1. Resolve steward/user from kot first, then ord_req
             const kotResult = await pool.query(
-                `SELECT k.req_no,
+                `SELECT k.kot_no,
+                        k.req_no,
                         k.it_code,
                         COALESCE(k.item_size, '') AS item_size,
                         k.table_no,
                         k.it_desc,
                         k.qty,
-                        COALESCE(NULLIF(TRIM(k.steward_name), ''), NULLIF(TRIM(o.steward_name), '')) AS steward_name
+                        COALESCE(
+                            NULLIF(TRIM(k.user_name), ''),
+                            NULLIF(TRIM(k.steward_name), ''),
+                            NULLIF(TRIM(o."user"), ''),
+                            ''
+                        ) AS steward_name
                  FROM kot k
-                 LEFT JOIN ord_req o
-                   ON o.req_no = k.req_no
-                  AND o.it_code = k.it_code
-                  AND COALESCE(o.item_size, '') = COALESCE(k.item_size, '')
+                 LEFT JOIN LATERAL (
+                     SELECT "user"
+                     FROM ord_req o2
+                     WHERE (
+                         (k.req_no IS NOT NULL AND o2.req_no = k.req_no)
+                         OR (
+                             o2.table_no::text = k.table_no::text
+                             AND o2.it_code = k.it_code
+                             AND COALESCE(TRIM(o2.item_size), '') = COALESCE(TRIM(k.item_size), '')
+                         )
+                     )
+                     ORDER BY o2.req_date DESC NULLS LAST
+                     LIMIT 1
+                 ) o ON TRUE
                  WHERE k.kot_no = $1
                    AND k.it_code = $2
-                   AND COALESCE(k.item_size, '') = $3
+                   AND COALESCE(TRIM(k.item_size), '') = COALESCE(TRIM($3), '')
                  LIMIT 1`,
                 [kotNo, itemCode, itemSize]
             );
 
-            if (kotResult.rows.length > 0) {
-                const info = kotResult.rows[0];
-                const now = new Date();
+            const info = kotResult.rows[0] || null;
+            queuedSteward = info ? String(info.steward_name || '').trim() : '';
 
-                // 3. Update 'ord_req' matching req_no + it_code + item_size
-                if (info.req_no) {
-                    await pool.query(
-                        `UPDATE ord_req
-                         SET status = 'HNDto STU', time_b_k_out = $4
-                         WHERE req_no = $1
-                           AND it_code = $2
-                           AND COALESCE(item_size, '') = $3`,
-                        [info.req_no, info.it_code, info.item_size, now]
-                    );
-                }
+            // 2. Update kot status and persist user_name / steward_name if resolved
+            await pool.query(
+                `UPDATE kot
+                 SET status = 'HNDto STU',
+                     user_name = COALESCE(NULLIF(TRIM(user_name), ''), NULLIF($4, '')),
+                     steward_name = COALESCE(NULLIF(TRIM(steward_name), ''), NULLIF($4, ''))
+                 WHERE kot_no = $1
+                   AND it_code = $2
+                   AND COALESCE(TRIM(item_size), '') = COALESCE(TRIM($3), '')`,
+                [kotNo, itemCode, itemSize, queuedSteward]
+            );
 
-                // 4. Build message and queue bell ring for the relevant steward
-                const message = formatStewardMessage(info, kotNo);
-                queueStewardBell(info.steward_name, {
+            // 3. Sync ord_req if req_no exists
+            if (info && info.req_no) {
+                await pool.query(
+                    `UPDATE ord_req
+                     SET status = 'HNDto STU', time_b_k_out = $4
+                     WHERE req_no = $1
+                       AND it_code = $2
+                       AND COALESCE(TRIM(item_size), '') = COALESCE(TRIM($3), '')`,
+                    [info.req_no, info.it_code, info.item_size, new Date()]
+                );
+            }
+
+            // 4. Queue bell event for the steward
+            if (info && queuedSteward) {
+                const payloadInfo = { ...info, steward_name: queuedSteward };
+                queuedMessage = formatStewardMessage(payloadInfo, kotNo);
+                queueStewardBell(queuedSteward, {
                     kot_no: kotNo,
                     req_no: info.req_no || '',
                     table_no: info.table_no || '',
@@ -331,14 +436,17 @@ const server = http.createServer(async (req, res) => {
                     it_desc: info.it_desc || '',
                     item_size: info.item_size || '',
                     qty: info.qty ?? 1,
-                    message,
+                    message: queuedMessage,
                 });
             }
         } catch (err) {
             console.error('Error updating status:', err);
         }
 
-        res.writeHead(302, { 'Location': '/' });
+        const redirectUrl = queuedSteward
+            ? `/?sent=${encodeURIComponent(queuedMessage)}`
+            : '/?sent=NO_STEWARD';
+        res.writeHead(302, { 'Location': redirectUrl });
         res.end();
         return;
     }
@@ -353,6 +461,7 @@ const server = http.createServer(async (req, res) => {
             const newItemSize = (postData.get('new_item_size') || '').trim();
             const newQty = parseFloat(postData.get('new_qty'));
             const newStatus = (postData.get('new_status') || '').trim();
+            const newUserName = (postData.get('new_user_name') || '').trim();
 
             const safeQty = Number.isFinite(newQty) ? newQty : 0;
 
@@ -361,12 +470,14 @@ const server = http.createServer(async (req, res) => {
                 `UPDATE kot
                  SET item_size = $1,
                      qty = $2,
-                     status = COALESCE(NULLIF($3, ''), status)
-                 WHERE kot_no = $4
-                   AND it_code = $5
-                   AND COALESCE(item_size, '') = $6
+                     status = COALESCE(NULLIF($3, ''), status),
+                     user_name = COALESCE(NULLIF($4, ''), user_name),
+                     steward_name = COALESCE(NULLIF($4, ''), steward_name)
+                 WHERE kot_no = $5
+                   AND it_code = $6
+                   AND COALESCE(item_size, '') = $7
                  RETURNING req_no, it_code`,
-                [newItemSize, safeQty, newStatus, origKotNo, origItCode, origItemSize]
+                [newItemSize, safeQty, newStatus, newUserName, origKotNo, origItCode, origItemSize]
             );
 
             // 2. Sync 'ord_req' if req_no exists
@@ -376,12 +487,13 @@ const server = http.createServer(async (req, res) => {
                     await pool.query(
                         `UPDATE ord_req
                          SET item_size = $1,
-                             qty = $2,
-                             status = COALESCE(NULLIF($3, ''), status)
-                         WHERE req_no = $4
-                           AND it_code = $5
-                           AND COALESCE(item_size, '') = $6`,
-                        [newItemSize, safeQty, newStatus, actualReqNo, actualItemCode, origItemSize]
+                             req_qty = $2,
+                             status = COALESCE(NULLIF($3, ''), status),
+                             "user" = COALESCE(NULLIF($4, ''), "user")
+                         WHERE req_no = $5
+                           AND it_code = $6
+                           AND COALESCE(item_size, '') = $7`,
+                        [newItemSize, safeQty, newStatus, newUserName, actualReqNo, actualItemCode, origItemSize]
                     );
                 }
             }
@@ -397,12 +509,40 @@ const server = http.createServer(async (req, res) => {
     const search = searchParams.get('search') || '';
     const tableFilter = searchParams.get('table') || 'all';
     const reqNoFilter = searchParams.get('reqno') || 'all';
+    const userFilter = searchParams.get('user') || 'all';
+    const sentNotice = searchParams.get('sent') || '';
 
     try {
-        const result = await pool.query('SELECT * FROM kot ORDER BY kot_date DESC');
+        const result = await pool.query(`
+            SELECT
+                k.*,
+                COALESCE(
+                    NULLIF(TRIM(k.user_name), ''),
+                    NULLIF(TRIM(k.steward_name), ''),
+                    o."user",
+                    ''
+                ) AS display_user
+            FROM kot k
+            LEFT JOIN LATERAL (
+                SELECT "user"
+                FROM ord_req o2
+                WHERE (
+                    (k.req_no IS NOT NULL AND o2.req_no = k.req_no)
+                    OR (
+                        o2.table_no::text = k.table_no::text
+                        AND o2.it_code = k.it_code
+                        AND COALESCE(TRIM(o2.item_size), '') = COALESCE(TRIM(k.item_size), '')
+                    )
+                )
+                ORDER BY o2.req_date DESC NULLS LAST
+                LIMIT 1
+            ) o ON TRUE
+            ORDER BY k.kot_date DESC
+        `);
         const kotRows = result.rows;
 
         const uniqueTables = [...new Set(kotRows.map(item => item.table_no).filter(v => v !== null && v !== undefined && v !== ''))];
+        const uniqueUsers = [...new Set(kotRows.map(item => String(item.display_user || '').trim()).filter(Boolean))];
 
         let rowsForReqDropdown = kotRows;
         if (tableFilter !== 'all') {
@@ -412,8 +552,10 @@ const server = http.createServer(async (req, res) => {
 
         const searchLower = search.toLowerCase();
         const filteredRows = kotRows.filter(row => {
+            const rowUser = String(row.display_user || '').trim();
             const matchesSearch = search === '' ||
                 (row.kot_no && row.kot_no.toLowerCase().includes(searchLower)) ||
+                (rowUser && rowUser.toLowerCase().includes(searchLower)) ||
                 (row.it_code && row.it_code.toLowerCase().includes(searchLower)) ||
                 (row.it_desc && row.it_desc.toLowerCase().includes(searchLower)) ||
                 (row.item_size && row.item_size.toLowerCase().includes(searchLower)) ||
@@ -421,9 +563,17 @@ const server = http.createServer(async (req, res) => {
 
             const matchesTable = tableFilter === 'all' || String(row.table_no) === String(tableFilter);
             const matchesReqNo = reqNoFilter === 'all' || row.kot_no === reqNoFilter;
+            const matchesUser = userFilter === 'all' || rowUser === userFilter;
 
-            return matchesSearch && matchesTable && matchesReqNo;
+            return matchesSearch && matchesTable && matchesReqNo && matchesUser;
         });
+
+        let noticeBanner = '';
+        if (sentNotice === 'NO_STEWARD') {
+            noticeBanner = `<div class="notice-banner notice-warn">Status updated, but no steward/user was assigned to queue a bell alert.</div>`;
+        } else if (sentNotice) {
+            noticeBanner = `<div class="notice-banner notice-ok">Bell queued: ${escapeHtml(sentNotice)}</div>`;
+        }
 
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         res.end(`
@@ -453,6 +603,9 @@ const server = http.createServer(async (req, res) => {
                     .edit-panel { display: none; margin-top: 15px; padding: 12px; background: #f4f8fb; border: 1px solid #7f9db9; }
                     .edit-panel input, .edit-panel select { padding: 5px; border: 1px solid #7f9db9; margin-right: 8px; }
                     .muted-note { font-size: 12px; color: #555; }
+                    .notice-banner { padding: 8px 12px; margin-bottom: 12px; border-radius: 3px; font-size: 13px; font-weight: bold; }
+                    .notice-ok { background: #eafaf1; border: 1px solid #198754; color: #0f5132; }
+                    .notice-warn { background: #fff3cd; border: 1px solid #ffc107; color: #664d03; }
                 </style>
             </head>
             <body>
@@ -461,9 +614,11 @@ const server = http.createServer(async (req, res) => {
                     <div class="header-title">KOT</div>
                     <span class="muted-note">Auto-refreshing every 10s (pauses while editing)</span>
                 </div>
+
+                ${noticeBanner}
                 
                 <form id="filterForm" method="GET" action="/" class="controls-bar">
-                    <input type="text" name="search" id="searchBox" class="search-input" placeholder="Search by Kot No, Item, Description, Size..." value="${escapeHtml(search)}">
+                    <input type="text" name="search" id="searchBox" class="search-input" placeholder="Search by Kot No, User, Item, Description, Size..." value="${escapeHtml(search)}">
                     
                     <select name="table" class="dropdown-select" onchange="this.form.submit()">
                         <option value="all">All Tables</option>
@@ -473,6 +628,11 @@ const server = http.createServer(async (req, res) => {
                     <select name="reqno" class="dropdown-select" onchange="this.form.submit()">
                         <option value="all">All Kot Nos</option>
                         ${uniqueReqNos.map(r => `<option value="${escapeHtml(r)}" ${reqNoFilter === r ? 'selected' : ''}>${escapeHtml(r)}</option>`).join('')}
+                    </select>
+
+                    <select name="user" class="dropdown-select" onchange="this.form.submit()">
+                        <option value="all">All Users</option>
+                        ${uniqueUsers.map(u => `<option value="${escapeHtml(u)}" ${userFilter === u ? 'selected' : ''}>${escapeHtml(u)}</option>`).join('')}
                     </select>
 
                     <button type="submit" class="btn-filter">Filter</button>
@@ -487,6 +647,7 @@ const server = http.createServer(async (req, res) => {
                             <th>Kot No</th>
                             <th>KOT Date & Time</th>
                             <th>Table No</th>
+                            <th>User</th>
                             <th>Item Code</th>
                             <th>Item Description</th>
                             <th>Item Size</th>
@@ -513,6 +674,7 @@ const server = http.createServer(async (req, res) => {
                             }
 
                             const qtyVal = row.qty ? Number(row.qty).toFixed(2) : '0.00';
+                            const userVal = String(row.display_user || '').trim();
 
                             return `
                                 <tr>
@@ -520,6 +682,7 @@ const server = http.createServer(async (req, res) => {
                                     <td>${escapeHtml(row.kot_no || '')}</td>
                                     <td>${escapeHtml(row.kot_date ? String(row.kot_date).replace('T', ' ').substring(0, 19) : '')}</td>
                                     <td>${escapeHtml(row.table_no || '')}</td>
+                                    <td>${escapeHtml(userVal)}</td>
                                     <td>${escapeHtml(row.it_code || '')}</td>
                                     <td>${escapeHtml(row.it_desc || '')}</td>
                                     <td>${escapeHtml(row.item_size || '')}</td>
@@ -533,11 +696,12 @@ const server = http.createServer(async (req, res) => {
                                             data-size="${escapeHtml(row.item_size || '')}"
                                             data-qty="${escapeHtml(row.qty ?? 0)}"
                                             data-status="${escapeHtml(row.status || 'PENDING')}"
+                                            data-user="${escapeHtml(userVal)}"
                                             onclick="openEditPanel(this)">[Edit]</button>
                                     </td>
                                 </tr>
                             `;
-                        }).join('') : '<tr><td colspan="10" style="text-align:center;">No records found</td></tr>'}
+                        }).join('') : '<tr><td colspan="11" style="text-align:center;">No records found</td></tr>'}
                     </tbody>
                 </table>
 
@@ -548,6 +712,10 @@ const server = http.createServer(async (req, res) => {
                     <input type="hidden" name="orig_it_code" id="origItCode">
                     <input type="hidden" name="orig_item_size" id="origItemSize">
 
+                    <label>User: <input type="text" name="new_user_name" id="newUserName" list="kotUserList" style="width: 120px;"></label>
+                    <datalist id="kotUserList">
+                        ${uniqueUsers.map(u => `<option value="${escapeHtml(u)}"></option>`).join('')}
+                    </datalist>
                     <label>Size: <input type="text" name="new_item_size" id="newItemSize" style="width: 80px;"></label>
                     <label>Qty: <input type="number" step="any" name="new_qty" id="newQty" style="width: 80px;" required></label>
                     <label>Status:
@@ -571,11 +739,13 @@ const server = http.createServer(async (req, res) => {
                     const size = btn.getAttribute('data-size') || '';
                     const qty = btn.getAttribute('data-qty') || '0';
                     const status = btn.getAttribute('data-status') || 'PENDING';
+                    const user = btn.getAttribute('data-user') || '';
 
                     document.getElementById('origKotNo').value = kot;
                     document.getElementById('origItCode').value = code;
                     document.getElementById('origItemSize').value = size;
 
+                    document.getElementById('newUserName').value = user;
                     document.getElementById('newItemSize').value = size;
                     document.getElementById('newQty').value = qty;
                     document.getElementById('newStatus').value = status;
@@ -607,6 +777,6 @@ const server = http.createServer(async (req, res) => {
     }
 });
 
-server.listen(PORT, () => {
-    console.log(`Server running at http://localhost:${PORT}`);
+server.listen(PORT, HOST, () => {
+    console.log(`Server running at http://localhost:${PORT} (LAN: ${HOST}:${PORT})`);
 });
